@@ -1,26 +1,23 @@
 /**
- * RouteLeaderboardPage — ported from design/project/screens-routes.jsx
- * `LeaderboardScreen`.
- *
- * Real wiring: resolve the route's default segment via `useRoute(id)`
- * (`segments[0].id`), then `useSegmentLeaderboard(segmentId, {period})` for the
- * ranked board and `useMySegmentRank(segmentId, {period})` for the pinned "your
- * rank". Medals (top 3), gap-to-leader, and "Beat it" -> /record?routeId.
- *
- * The period filter (all/month/week) maps to the API. The design's "activity
- * type" chip has no backend filter (the leaderboard is per-segment, all types),
- * so it is kept as a visual-only chip — TODO(CP6): server-side type filtering.
+ * RouteLeaderboardPage — two boards from one effort stream (route-gamification §5):
+ *  - Legend (default): most VALID runs in a rolling 30d window, pace-agnostic.
+ *  - Fastest: each athlete's best time (KOM/QOM).
+ * Plus a Friends/Everyone scope toggle. Resolve the route's default segment via
+ * `useRoute(id)` (`segments[0].id`), then `useSegmentLeaderboard(segmentId, …)`.
+ * The pinned "your rank" footer is the fastest-board personal best.
  */
 import { useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { Avatar, Btn, Card, Icon, IconBtn, Row, Spinner } from "@/components/primitives";
+import { Avatar, Btn, Card, Icon, IconBtn, Row, Segmented, Spinner } from "@/components/primitives";
 import { TopBar, Chip, Empty } from "@/components/chrome";
 import { useRoute } from "@/lib/api/routes";
 import { useRouteMembers } from "@/lib/api/memberships";
 import {
   useSegmentLeaderboard,
   useMySegmentRank,
+  type LeaderboardBoard,
   type LeaderboardPeriod,
+  type LeaderboardScope,
 } from "@/lib/api/leaderboard";
 import { useAuth } from "@/lib/auth/AuthProvider";
 import { useUnits } from "@/lib/prefs/store";
@@ -50,6 +47,8 @@ export function RouteLeaderboardPage() {
   const { user } = useAuth();
 
   const [filterOpen, setFilterOpen] = useState(false);
+  const [board, setBoard] = useState<LeaderboardBoard>("legend");
+  const [scope, setScope] = useState<LeaderboardScope>("friends");
   const [period, setPeriod] = useState<LeaderboardPeriod>("all");
 
   const routeQ = useRoute(id);
@@ -59,8 +58,9 @@ export function RouteLeaderboardPage() {
   const segmentDistanceM = route?.segments?.[0]?.distanceM ?? route?.distanceM ?? 0;
   const distKm = (route?.distanceM ?? 0) / 1000;
 
-  const boardQ = useSegmentLeaderboard(segmentId, { period, limit: 100 });
-  const myRankQ = useMySegmentRank(segmentId, { period });
+  const boardQ = useSegmentLeaderboard(segmentId, { board, period, scope, limit: 100 });
+  // The pinned footer is the fastest-board personal best (legend has no "time").
+  const myRankQ = useMySegmentRank(board === "fastest" ? segmentId : undefined, { period });
 
   const nameByUid = useMemo(() => {
     const map = new Map<string, string>();
@@ -71,11 +71,18 @@ export function RouteLeaderboardPage() {
   }, [membersQ.data]);
 
   const entries = boardQ.data?.entries ?? [];
-  const leaderSeconds = entries.length ? msStringToSeconds(entries[0].elapsedMs) : 0;
   const totalAthletes = boardQ.data?.totalAthletes ?? 0;
+  const isLegend = board === "legend";
+
+  // Fastest-board leader time (for gap-to-leader); null/0 on the legend board.
+  const leaderSeconds =
+    !isLegend && entries[0]?.elapsedMs != null ? msStringToSeconds(entries[0].elapsedMs) : 0;
 
   const myEntry = myRankQ.data?.entry ?? null;
-  const mySeconds = myEntry ? msStringToSeconds(myEntry.elapsedMs) : 0;
+  const mySeconds = myEntry?.elapsedMs != null ? msStringToSeconds(myEntry.elapsedMs) : 0;
+
+  const nameFor = (uid: string) =>
+    user && uid === user.uid ? "You" : nameByUid.get(uid) ?? "Runner";
 
   return (
     <div style={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column" }}>
@@ -98,12 +105,30 @@ export function RouteLeaderboardPage() {
             <Icon name="chevR" size={20} color="var(--text-4)" />
           </Row>
         </Card>
+
+        {/* board toggle: Legend (most runs) vs Fastest (best time) */}
+        <Segmented
+          style={{ marginTop: 12 }}
+          value={board}
+          onChange={(v) => setBoard(v as LeaderboardBoard)}
+          options={[
+            { value: "legend", label: "Legend" },
+            { value: "fastest", label: "Fastest" },
+          ]}
+        />
+
         <div style={{ display: "flex", gap: 8, marginTop: 12, overflowX: "auto" }}>
-          <Chip icon="calendar" active={period !== "all"} onClick={() => setFilterOpen(true)}>
-            {PERIOD_LABEL[period]}
-          </Chip>
-          <Chip icon="users" onClick={() => setFilterOpen(true)}>
-            Everyone
+          {!isLegend && (
+            <Chip icon="calendar" active={period !== "all"} onClick={() => setFilterOpen(true)}>
+              {PERIOD_LABEL[period]}
+            </Chip>
+          )}
+          <Chip
+            icon="users"
+            active={scope === "public"}
+            onClick={() => setScope(scope === "friends" ? "public" : "friends")}
+          >
+            {scope === "friends" ? "Friends" : "Everyone"}
           </Chip>
         </div>
       </div>
@@ -124,25 +149,34 @@ export function RouteLeaderboardPage() {
         ) : entries.length === 0 ? (
           <Empty
             icon="trophy"
-            title="No times yet"
-            sub="Be the first to set a time on this route."
+            title={isLegend ? "No runs yet" : "No times yet"}
+            sub={
+              isLegend
+                ? "Be the first to log a run on this route."
+                : "Be the first to set a time on this route."
+            }
           />
         ) : (
           <Card pad={0}>
             {entries.map((e, i) => {
-              const elapsedS = msStringToSeconds(e.elapsedMs);
               const me = !!user && e.userId === user.uid;
               const medal = MEDAL_COLORS[e.rank - 1];
-              const gap = i === 0 ? null : "+" + fmtGapSeconds(elapsedS - leaderSeconds);
-              const label = me ? "You" : nameByUid.get(e.userId) ?? "Runner";
+              const label = nameFor(e.userId);
+              const last = i === entries.length - 1;
+              const elapsedS = e.elapsedMs != null ? msStringToSeconds(e.elapsedMs) : 0;
+              const count = e.effortCount ?? 0;
               return (
                 <Row
-                  key={e.activityId}
-                  onClick={() => nav("/activities/" + e.activityId)}
+                  key={isLegend ? e.userId : (e.activityId ?? e.userId)}
+                  onClick={
+                    !isLegend && e.activityId
+                      ? () => nav("/activities/" + e.activityId)
+                      : undefined
+                  }
                   gap={12}
                   pad="13px 14px"
                   style={{
-                    borderBottom: i === entries.length - 1 ? "none" : "1px solid var(--border)",
+                    borderBottom: last ? "none" : "1px solid var(--border)",
                     background: me ? "var(--accent-soft)" : "transparent",
                   }}
                 >
@@ -169,16 +203,35 @@ export function RouteLeaderboardPage() {
                       {label}
                     </div>
                     <div style={{ fontSize: 12, color: "var(--text-3)" }}>
-                      {fmtPaceUnit(paceSPerKm(elapsedS, segmentDistanceM), units)} /{distUnit(units)} ·{" "}
-                      {gap || "Leader"}
+                      {isLegend
+                        ? i === 0
+                          ? "Route Legend"
+                          : `${count} run${count !== 1 ? "s" : ""}`
+                        : `${fmtPaceUnit(paceSPerKm(elapsedS, segmentDistanceM), units)} /${distUnit(units)} · ${
+                            i === 0 ? "Leader" : "+" + fmtGapSeconds(elapsedS - leaderSeconds)
+                          }`}
                     </div>
                   </div>
-                  <span
-                    className="stat-num"
-                    style={{ fontSize: 24, color: me ? "var(--accent)" : "var(--text)" }}
-                  >
-                    {fmtTime(elapsedS)}
-                  </span>
+                  {isLegend ? (
+                    <div style={{ textAlign: "right" }}>
+                      <span
+                        className="stat-num"
+                        style={{ fontSize: 24, color: me ? "var(--accent)" : "var(--text)" }}
+                      >
+                        {count}
+                      </span>
+                      <div className="eyebrow" style={{ fontSize: 8, color: "var(--text-4)" }}>
+                        runs
+                      </div>
+                    </div>
+                  ) : (
+                    <span
+                      className="stat-num"
+                      style={{ fontSize: 24, color: me ? "var(--accent)" : "var(--text)" }}
+                    >
+                      {fmtTime(elapsedS)}
+                    </span>
+                  )}
                 </Row>
               );
             })}
@@ -186,8 +239,8 @@ export function RouteLeaderboardPage() {
         )}
       </div>
 
-      {/* my rank pinned */}
-      {myEntry && (
+      {/* my rank pinned (fastest board only — it's the personal best time) */}
+      {board === "fastest" && myEntry && (
         <div
           style={{
             position: "absolute",
@@ -227,7 +280,7 @@ export function RouteLeaderboardPage() {
       <BaseSheet open={filterOpen} onOpenChange={setFilterOpen} title="Filters">
         <div style={{ marginBottom: 20 }}>
           <div className="eyebrow" style={{ marginBottom: 10 }}>
-            Time period
+            Time period (fastest board)
           </div>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
             {(
@@ -238,6 +291,23 @@ export function RouteLeaderboardPage() {
               ] as [LeaderboardPeriod, string][]
             ).map(([v, l]) => (
               <Chip key={v} active={period === v} onClick={() => setPeriod(v)}>
+                {l}
+              </Chip>
+            ))}
+          </div>
+        </div>
+        <div style={{ marginBottom: 20 }}>
+          <div className="eyebrow" style={{ marginBottom: 10 }}>
+            Who counts
+          </div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+            {(
+              [
+                ["friends", "Friends"],
+                ["public", "Everyone"],
+              ] as [LeaderboardScope, string][]
+            ).map(([v, l]) => (
+              <Chip key={v} active={scope === v} onClick={() => setScope(v)}>
                 {l}
               </Chip>
             ))}

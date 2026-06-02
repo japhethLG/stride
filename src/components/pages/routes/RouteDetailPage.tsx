@@ -9,13 +9,22 @@
  * "running now" pill (-> /routes/:id/live). "Start run on this route" navigates
  * to /record?routeId=:id.
  */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import maplibregl from "maplibre-gl";
 import { useNavigate, useParams } from "react-router-dom";
 import { Avatar, Btn, Card, Field, IconBtn, Row, Segmented, Spinner, Tag } from "@/components/primitives";
 import { SectionHead, StatusPill, Empty } from "@/components/chrome";
 import { BaseSheet, ActionMenu } from "@/components/sheets";
 import { MapView } from "@/components/map/MapView";
-import { useRoute, useRouteLeaderboard, useUpdateRoute, useDeleteRoute } from "@/lib/api/routes";
+import { buildMarkerElement, type MapMarkerSpec } from "@/lib/map/markers";
+import {
+  useRoute,
+  useRouteLeaderboard,
+  useRouteGhost,
+  useUpdateRoute,
+  useDeleteRoute,
+  type GhostSource,
+} from "@/lib/api/routes";
 import { useRouteMembers, useInviteMember } from "@/lib/api/memberships";
 import { useLiveParticipants } from "@/lib/api/live";
 import { useAuth } from "@/lib/auth/AuthProvider";
@@ -35,6 +44,31 @@ import {
   userLabel,
   type LeaderRowData,
 } from "./_shared";
+
+/** Position of a ghost along its track at elapsed-ms `t` (linear between vertices). */
+function ghostPositionAt(
+  coords: [number, number][],
+  cum: number[],
+  t: number,
+): [number, number] {
+  const n = coords.length;
+  if (n === 0) return [0, 0];
+  if (t <= cum[0]) return coords[0];
+  if (t >= cum[n - 1]) return coords[n - 1];
+  let i = 0;
+  while (i < n - 1 && cum[i + 1] < t) i++;
+  const span = cum[i + 1] - cum[i] || 1;
+  const f = (t - cum[i]) / span;
+  return [
+    coords[i][0] + (coords[i + 1][0] - coords[i][0]) * f,
+    coords[i][1] + (coords[i + 1][1] - coords[i][1]) * f,
+  ];
+}
+
+const GHOST_SOURCE_LABEL: Record<"self_pb" | "leader", string> = {
+  self_pb: "Your PB",
+  leader: "Leader",
+};
 
 export function RouteDetailPage() {
   const nav = useNavigate();
@@ -151,6 +185,71 @@ export function RouteDetailPage() {
   const isLoop =
     coords.length > 2 && start && finish && start[0] === finish[0] && start[1] === finish[1];
 
+  // ── checkpoints (route-gamification §4) — gate dots on the map + a list ──
+  const checkpoints = route?.checkpoints ?? [];
+  const cpLngLat = (cp: { point?: unknown }): [number, number] | null => {
+    const c = (cp.point as { coordinates?: unknown } | undefined)?.coordinates;
+    return Array.isArray(c) && typeof c[0] === "number" && typeof c[1] === "number"
+      ? [c[0], c[1]]
+      : null;
+  };
+
+  // ── ghost racing (route-gamification §A) — fetch a recorded effort + animate ──
+  const [ghostSource, setGhostSource] = useState<GhostSource>("self_pb");
+  const [ghostOn, setGhostOn] = useState(false);
+  const ghostQ = useRouteGhost(id, { source: ghostSource, scope: "friends" }, ghostOn);
+  const ghost = ghostQ.data;
+  const [map, setMap] = useState<maplibregl.Map | null>(null);
+
+  const ghostCoords = useMemo(
+    () => (ghost?.track?.coordinates as [number, number][] | undefined) ?? [],
+    [ghost],
+  );
+
+  // Animate the ghost marker along its track on the header map (compressed loop,
+  // ~14s). Uses the raw map via onReady + rAF, so it never re-renders the page.
+  useEffect(() => {
+    if (!map || !ghostOn || ghostCoords.length < 2 || !ghost) return;
+    const cum = ghost.cumulativeMs ?? [];
+    const total = cum[cum.length - 1] || 1;
+    const el = buildMarkerElement({
+      type: "runner",
+      label: "👻 " + (ghost.displayName ?? "Ghost"),
+    });
+    const marker = new maplibregl.Marker({ element: el })
+      .setLngLat(ghostCoords[0])
+      .addTo(map);
+
+    const PLAY_MS = 14_000;
+    let raf = 0;
+    let startTs = 0;
+    const tick = (ts: number) => {
+      if (!startTs) startTs = ts;
+      const p = ((ts - startTs) % PLAY_MS) / PLAY_MS;
+      marker.setLngLat(ghostPositionAt(ghostCoords, cum, p * total));
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => {
+      cancelAnimationFrame(raf);
+      marker.remove();
+    };
+  }, [map, ghostOn, ghost, ghostCoords]);
+
+  // Markers for the header map: start/finish + checkpoint gate dots.
+  const headerMarkers: MapMarkerSpec[] = [
+    ...(start ? [{ lng: start[0], lat: start[1], type: "start" as const }] : []),
+    ...(!isLoop && finish
+      ? [{ lng: finish[0], lat: finish[1], type: "finish" as const }]
+      : []),
+    ...checkpoints.flatMap((cp): MapMarkerSpec[] => {
+      const ll = cpLngLat(cp);
+      return ll
+        ? [{ lng: ll[0], lat: ll[1], type: "dot", color: cp.required ? "var(--accent)" : "var(--text-4)" }]
+        : [];
+    }),
+  ];
+
   if (routeQ.isLoading) {
     return (
       <div
@@ -192,12 +291,9 @@ export function RouteDetailPage() {
         <MapView
           interactive={false}
           routeD={coords}
-          markers={[
-            ...(start ? [{ lng: start[0], lat: start[1], type: "start" as const }] : []),
-            ...(!isLoop && finish
-              ? [{ lng: finish[0], lat: finish[1], type: "finish" as const }]
-              : []),
-          ]}
+          trackD={ghostOn && ghostCoords.length > 1 ? ghostCoords : undefined}
+          markers={headerMarkers}
+          onReady={setMap}
         />
         <div
           style={{
@@ -322,6 +418,54 @@ export function RouteDetailPage() {
           ))}
         </Card>
 
+        {/* race a ghost */}
+        <div style={{ marginTop: 22 }}>
+          <SectionHead title="Race a ghost" />
+          <Card pad={14}>
+            <Segmented
+              value={ghostSource === "leader" ? "leader" : "self_pb"}
+              onChange={(v) => setGhostSource(v as GhostSource)}
+              options={[
+                { value: "self_pb", label: "Your PB" },
+                { value: "leader", label: "Leader" },
+              ]}
+            />
+            <div style={{ marginTop: 12 }}>
+              {!ghostOn ? (
+                <Btn full variant="secondary" icon="play" onClick={() => setGhostOn(true)}>
+                  Watch the {GHOST_SOURCE_LABEL[ghostSource === "leader" ? "leader" : "self_pb"]} ghost
+                </Btn>
+              ) : ghostQ.isLoading ? (
+                <Row gap={8} style={{ justifyContent: "center", padding: "8px 0" }}>
+                  <Spinner size={18} color="var(--accent)" />
+                  <span style={{ color: "var(--text-3)", fontSize: 13 }}>Loading ghost…</span>
+                </Row>
+              ) : ghostQ.isError || !ghost ? (
+                <div style={{ fontSize: 13, color: "var(--text-3)", textAlign: "center", padding: "6px 0" }}>
+                  No ghost yet — set a valid time on this route first.
+                </div>
+              ) : (
+                <Row gap={12} style={{ alignItems: "center" }}>
+                  <Avatar name={ghost.displayName ?? "Ghost"} size={38} />
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontWeight: 700, fontSize: 14.5 }}>{ghost.displayName ?? "Ghost"}</div>
+                    <div style={{ fontSize: 12.5, color: "var(--text-2)" }}>
+                      {fmtTime(Math.round(ghost.elapsedMs / 1000))} · tracing the route on the map
+                    </div>
+                  </div>
+                  <Btn
+                    size="sm"
+                    icon="play"
+                    onClick={() => nav("/record?routeId=" + route.id + "&ghost=" + ghostSource)}
+                  >
+                    Race
+                  </Btn>
+                </Row>
+              )}
+            </div>
+          </Card>
+        </div>
+
         {/* elevation */}
         <div style={{ marginTop: 22 }}>
           <div className="eyebrow" style={{ marginBottom: 8 }}>
@@ -331,6 +475,47 @@ export function RouteDetailPage() {
             <ElevationChart profile={route.elevationProfile} h={70} id={"eg-" + route.id} />
           </Card>
         </div>
+
+        {/* checkpoints */}
+        {checkpoints.length > 0 && (
+          <div style={{ marginTop: 22 }}>
+            <div className="eyebrow" style={{ marginBottom: 8 }}>
+              Checkpoints ({checkpoints.length})
+            </div>
+            <Card pad={0}>
+              {[...checkpoints]
+                .sort((a, b) => a.fraction - b.fraction)
+                .map((cp, i, arr) => (
+                  <Row
+                    key={cp.id}
+                    gap={12}
+                    pad="11px 14px"
+                    style={{ borderBottom: i === arr.length - 1 ? "none" : "1px solid var(--border)" }}
+                  >
+                    <span className="stat-num" style={{ width: 24, textAlign: "center", color: "var(--text-3)" }}>
+                      {cp.seq + 1}
+                    </span>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontWeight: 600, fontSize: 14 }}>
+                        {asText(cp.label) || `Gate ${cp.seq + 1}`}
+                      </div>
+                      <div style={{ fontSize: 12, color: "var(--text-3)" }}>
+                        {Math.round(cp.fraction * 100)}% in · {fmtKm(distKm * cp.fraction, units)} {distUnit(units)}
+                      </div>
+                    </div>
+                    {cp.required && (
+                      <Tag size="sm" tone="accent">
+                        Required
+                      </Tag>
+                    )}
+                  </Row>
+                ))}
+            </Card>
+            <div style={{ fontSize: 11.5, color: "var(--text-4)", marginTop: 8, lineHeight: 1.4 }}>
+              Pass every required gate in order for your run to count on the leaderboard.
+            </div>
+          </div>
+        )}
 
         {/* leaderboard preview */}
         <div style={{ marginTop: 22 }}>

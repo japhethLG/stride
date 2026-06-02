@@ -17,11 +17,21 @@ import type {
 } from "@/lib/api/types";
 
 export type LeaderboardPeriod = "all" | "month" | "week";
+/** Which board to rank by (route-gamification §5.3): legend = most runs/30d, fastest = best time. */
+export type LeaderboardBoard = "legend" | "fastest";
+/** Whose efforts to rank: the invite group (friends) or everyone (public). */
+export type LeaderboardScope = "friends" | "public";
 
-/** GET /api/segments/{segmentId}/leaderboard — ranked best efforts (paginated). */
+/** GET /api/segments/{segmentId}/leaderboard — ranked board (legend|fastest, paginated). */
 export function useSegmentLeaderboard(
   segmentId: string | undefined,
-  query?: { period?: LeaderboardPeriod; limit?: number; cursor?: string },
+  query?: {
+    board?: LeaderboardBoard;
+    period?: LeaderboardPeriod;
+    scope?: LeaderboardScope;
+    limit?: number;
+    cursor?: string;
+  },
 ): UseQueryResult<LeaderboardResponseDto, ApiError> {
   return useApiQuery(
     "/api/segments/{segmentId}/leaderboard",

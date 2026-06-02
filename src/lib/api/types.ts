@@ -36,6 +36,7 @@ export type RouteGeometryRequestDto = Schemas["RouteGeometryRequestDto"];
 export type RouteElevationRequestDto = Schemas["RouteElevationRequestDto"];
 export type GeoJsonLineStringDto = Schemas["GeoJsonLineStringDto"];
 export type SegmentDto = Schemas["SegmentDto"];
+export type CheckpointDto = Schemas["CheckpointDto"];
 
 // Memberships / invites
 export type MembershipResponseDto = Schemas["MembershipResponseDto"];
@@ -49,6 +50,14 @@ export type InviteMemberRequestDto = Schemas["InviteMemberRequestDto"];
 export type LeaderboardResponseDto = Schemas["LeaderboardResponseDto"];
 export type LeaderboardEntryResponseDto = Schemas["LeaderboardEntryResponseDto"];
 export type MyLeaderboardEntryResponseDto = Schemas["MyLeaderboardEntryResponseDto"];
+
+// Efforts / checkpoints / ghost (route-gamification)
+export type EffortAttemptResponseDto = Schemas["EffortAttemptResponseDto"];
+export type EffortPassResponseDto = Schemas["EffortPassResponseDto"];
+export type MyRouteEffortsResponseDto = Schemas["MyRouteEffortsResponseDto"];
+export type CheckpointSplitBoardResponseDto = Schemas["CheckpointSplitBoardResponseDto"];
+export type CheckpointSplitEntryResponseDto = Schemas["CheckpointSplitEntryResponseDto"];
+export type GhostResponseDto = Schemas["GhostResponseDto"];
 
 // Routing
 export type SnapRouteRequestDto = Schemas["SnapRouteRequestDto"];

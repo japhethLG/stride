@@ -84,10 +84,47 @@ export function RecordSummaryPage() {
     [stats.splits, stats.distanceM, sec, units],
   );
 
-  // "Nth on route" card from the first matched best effort (Pending until a rank
-  // comes back from segment matching).
+  // Verdict card from the first matched best effort (route-gamification §3.2):
+  // VALID ranks; FLAGGED/REJECTED are kept in history but explained, not ranked.
   const topEffort = (bestEfforts ?? [])[0];
-  const rank = topEffort?.rank ?? null;
+  const status = topEffort?.status ?? null;
+  const rank = status === "VALID" ? topEffort?.rank ?? null : null;
+  const verdict =
+    status === "VALID"
+      ? {
+          icon: "trophy" as const,
+          tone: "accent" as const,
+          tag: "Ranked",
+          accent: true,
+          title: rank ? `${ordinal(rank)} on ${asText(route?.name)}` : asText(route?.name),
+          sub: "Saved to the route leaderboard",
+        }
+      : status === "FLAGGED"
+        ? {
+            icon: "warning" as const,
+            tone: "warn" as const,
+            tag: "Flagged",
+            accent: false,
+            title: `Flagged on ${asText(route?.name)}`,
+            sub: topEffort?.rejectReason ?? "Recorded, but not ranked.",
+          }
+        : status === "REJECTED"
+          ? {
+              icon: "warning" as const,
+              tone: "info" as const,
+              tag: "Not ranked",
+              accent: false,
+              title: `Didn't count on ${asText(route?.name)}`,
+              sub: topEffort?.rejectReason ?? "Saved to your history, but not ranked.",
+            }
+          : {
+              icon: "trophy" as const,
+              tone: "accent" as const,
+              tag: "Pending",
+              accent: true,
+              title: asText(route?.name),
+              sub: "Saves your effort to the leaderboard",
+            };
 
   // No finished run in the store (direct navigation / refresh): bail gracefully.
   if (!activityId || points.length === 0) {
@@ -205,33 +242,36 @@ export function RecordSummaryPage() {
           </Row>
         </Card>
 
-        {/* leaderboard result */}
+        {/* leaderboard verdict */}
         {route && (
-          <Card pad={14} style={{ marginTop: 14, background: "var(--accent-soft)", borderColor: "var(--accent)" }}>
+          <Card
+            pad={14}
+            style={{
+              marginTop: 14,
+              background: verdict.accent ? "var(--accent-soft)" : "var(--surface-2)",
+              borderColor: verdict.accent ? "var(--accent)" : "var(--border)",
+            }}
+          >
             <Row gap={12}>
               <div
                 style={{
                   width: 44,
                   height: 44,
                   borderRadius: 12,
-                  background: "var(--accent)",
+                  background: verdict.accent ? "var(--accent)" : "var(--surface-3)",
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "center",
                   flexShrink: 0,
                 }}
               >
-                <Icon name="trophy" size={24} color="#fff" />
+                <Icon name={verdict.icon} size={24} color={verdict.accent ? "#fff" : "var(--text-2)"} />
               </div>
-              <div style={{ flex: 1 }}>
-                <div style={{ fontWeight: 700, fontSize: 15 }}>
-                  {rank ? `${ordinal(rank)} on ${asText(route.name)}` : asText(route.name)}
-                </div>
-                <div style={{ fontSize: 12.5, color: "var(--text-2)" }}>
-                  {rank ? "Saved to the route leaderboard" : "Saves your effort to the leaderboard"}
-                </div>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontWeight: 700, fontSize: 15 }}>{verdict.title}</div>
+                <div style={{ fontSize: 12.5, color: "var(--text-2)" }}>{verdict.sub}</div>
               </div>
-              <Tag tone="accent">{rank ? "Ranked" : "Pending"}</Tag>
+              <Tag tone={verdict.tone}>{verdict.tag}</Tag>
             </Row>
           </Card>
         )}

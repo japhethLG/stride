@@ -299,6 +299,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/routes/{id}/checkpoints/{checkpointId}/leaderboard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Per-checkpoint split board: fastest segment time to one gate, best-per-user. */
+        get: operations["RouteLeaderboardController_getCheckpointSplitLeaderboard"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/routes/{routeId}/efforts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The current user’s own attempts on a route (any status, newest first). */
+        get: operations["MyEffortsController_getMyRouteEfforts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/efforts/{effortId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One of the current user’s own efforts — incl. verdict + reject reason. */
+        get: operations["MyEffortsController_getMyEffort"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/routes/{routeId}/ghost": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A ghost run to race on a route (self PB/last, leader, a user, or an effort). */
+        get: operations["GhostController_getGhost"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/routing/snap": {
         parameters: {
             query?: never;
@@ -643,6 +711,50 @@ export interface components {
             /** @example 2026-06-01T08:30:00.000Z */
             createdAt: string;
         };
+        CheckpointDto: {
+            /** @example checkpoint-uuid-5a2f */
+            id: string;
+            /** @example route-uuid-7f3a */
+            routeId: string;
+            /**
+             * @description Order index along the route (0..N, by fraction).
+             * @example 1
+             */
+            seq: number;
+            /**
+             * @description Position along the route, 0..1 (source of truth + sort key).
+             * @example 0.5
+             */
+            fraction: number;
+            /**
+             * @description Optional human label for the gate.
+             * @example Top of the hill
+             */
+            label?: string | null;
+            /**
+             * @description Required gates must be passed in order; only they can REJECT an effort.
+             * @example true
+             */
+            required: boolean;
+            /**
+             * @description Hit tolerance around the gate, meters.
+             * @example 15
+             */
+            radiusM: number;
+            /**
+             * @description GeoJSON Point — the cached gate location.
+             * @example {
+             *       "type": "Point",
+             *       "coordinates": [
+             *         13.404954,
+             *         52.520008
+             *       ]
+             *     }
+             */
+            point: {
+                [key: string]: unknown;
+            };
+        };
         RouteDetailResponseDto: {
             /** @example route-uuid-7f3a */
             id: string;
@@ -699,6 +811,8 @@ export interface components {
             updatedAt: string;
             /** @description Matchable segments (PoC default: the full-route segment). */
             segments: components["schemas"]["SegmentDto"][];
+            /** @description Ordered gates along the route (route-gamification §4). */
+            checkpoints: components["schemas"]["CheckpointDto"][];
             /**
              * @description Number of JOINED members on this route.
              * @example 3
@@ -802,10 +916,21 @@ export interface components {
              */
             elapsedMs: string;
             /**
-             * @description Rank on the segment leaderboard (RANK() semantics).
+             * @description Verdict: VALID ranks; FLAGGED/REJECTED are recorded in history but not ranked.
+             * @example VALID
+             * @enum {string}
+             */
+            status: "VALID" | "FLAGGED" | "REJECTED";
+            /**
+             * @description Leaderboard rank (RANK() semantics) when VALID, else null.
              * @example 1
              */
-            rank: number;
+            rank: number | null;
+            /**
+             * @description Why the effort was FLAGGED/REJECTED (null when VALID).
+             * @example null
+             */
+            rejectReason: string | null;
         };
         ActivityResponseDto: {
             /**
@@ -1056,25 +1181,25 @@ export interface components {
              */
             userId: string;
             /**
-             * @description Activity that set this best effort.
+             * @description Activity that set this best effort (fastest board; null on legend).
              * @example a1b2c3d4-e5f6-4789-a012-3456789abcde
              */
-            activityId: string;
+            activityId: string | null;
             /**
-             * @description Best elapsed time over the segment in milliseconds (BigInt as string).
+             * @description Best elapsed time in ms (fastest board, BigInt as string; null on legend).
              * @example 610000
              */
-            elapsedMs: string;
+            elapsedMs: string | null;
             /**
-             * @description When the effort’s activity started.
+             * @description Fastest: when the best effort started. Legend: first qualifying effort.
              * @example 2026-06-01T08:30:00.000Z
              */
-            startedAt: string;
+            startedAt: string | null;
             /**
-             * @description Distinct athletes with a qualifying effort for the period.
-             * @example 12
+             * @description VALID-effort count in the window (legend board; null on fastest).
+             * @example 5
              */
-            totalAthletes: number;
+            effortCount: number | null;
         };
         LeaderboardResponseDto: {
             /**
@@ -1083,12 +1208,24 @@ export interface components {
              */
             segmentId: string;
             /**
-             * @description Time window applied to the efforts (`all` | `month` | `week`).
+             * @description Board this page ranks by (`legend` = most efforts/30d, `fastest` = best time).
+             * @example legend
+             * @enum {string}
+             */
+            board: "legend" | "fastest";
+            /**
+             * @description Whose efforts are ranked (`friends` = invite group, `public` = everyone).
+             * @example friends
+             * @enum {string}
+             */
+            scope: "friends" | "public";
+            /**
+             * @description Fastest-board time window (`all` | `month` | `week`); ignored by legend.
              * @example all
              */
             period: string;
             /**
-             * @description Distinct athletes with a qualifying effort for the period (0 when empty).
+             * @description Distinct athletes with a qualifying effort for the window (correct even on empty pages).
              * @example 12
              */
             totalAthletes: number;
@@ -1117,6 +1254,133 @@ export interface components {
             totalAthletes: number;
             /** @description The caller’s best ranked effort, or null when they have none. */
             entry?: components["schemas"]["LeaderboardEntryResponseDto"] | null;
+        };
+        CheckpointSplitEntryResponseDto: {
+            /**
+             * @description Rank by split (RANK() semantics).
+             * @example 1
+             */
+            rank: number;
+            /** @example firebase-uid-abc123 */
+            userId: string;
+            /**
+             * @description Best split to this gate from the previous one, ms (BigInt as string).
+             * @example 610000
+             */
+            splitMs: string;
+        };
+        CheckpointSplitBoardResponseDto: {
+            /** @example checkpoint-uuid-5a2f */
+            checkpointId: string;
+            entries: components["schemas"]["CheckpointSplitEntryResponseDto"][];
+        };
+        EffortPassResponseDto: {
+            /** @example checkpoint-uuid-5a2f */
+            checkpointId: string;
+            /**
+             * @description Gate position along the route (0..1).
+             * @example 0.5
+             */
+            fraction: number;
+            /**
+             * @description Epoch-ms at the gate (BigInt as string).
+             * @example 610000
+             */
+            passMs: string;
+            /**
+             * @description ms since the previous gate (BigInt as string); null for the first gate.
+             * @example 610000
+             */
+            splitMs: string | null;
+        };
+        EffortAttemptResponseDto: {
+            /**
+             * @description Effort id.
+             * @example effort-uuid-2d8e
+             */
+            id: string;
+            /** @example route-uuid-7f3a */
+            routeId: string;
+            /** @example segment-uuid-9c1b */
+            segmentId: string;
+            /**
+             * @description Activity this attempt came from.
+             * @example a1b2c3d4-e5f6-4789-a012-3456789abcde
+             */
+            activityId: string;
+            /**
+             * @description Elapsed time on the segment in ms (BigInt as string); 0 when rejected.
+             * @example 610000
+             */
+            elapsedMs: string;
+            /**
+             * @description Route-fraction coverage measured for this attempt (0..1).
+             * @example 0.97
+             */
+            coverage: number;
+            /**
+             * @description Verdict. VALID ranks; FLAGGED/REJECTED are recorded but not ranked.
+             * @example VALID
+             * @enum {string}
+             */
+            status: "VALID" | "FLAGGED" | "REJECTED";
+            /**
+             * @description Why the attempt was FLAGGED/REJECTED (null when VALID).
+             * @example null
+             */
+            rejectReason: string | null;
+            /** @example 2026-06-01T08:30:00.000Z */
+            startedAt: string;
+            /** @description Per-gate splits in fraction order (empty when the route had no checkpoints). */
+            passes: components["schemas"]["EffortPassResponseDto"][];
+        };
+        MyRouteEffortsResponseDto: {
+            /** @example route-uuid-7f3a */
+            routeId: string;
+            efforts: components["schemas"]["EffortAttemptResponseDto"][];
+        };
+        GhostResponseDto: {
+            /**
+             * @description Effort this ghost replays.
+             * @example effort-uuid-2d8e
+             */
+            effortId: string;
+            /**
+             * @description The ghost runner.
+             * @example firebase-uid-abc123
+             */
+            userId: string;
+            /** @example Alice Runner */
+            displayName?: string | null;
+            /** @example https://example.com/avatars/alice.png */
+            photoUrl?: string | null;
+            /**
+             * @description Which source resolved this ghost.
+             * @example self_pb
+             * @enum {string}
+             */
+            source: "self_pb" | "self_last" | "leader" | "user" | "effort";
+            /**
+             * @description Activity the track came from.
+             * @example a1b2c3d4-e5f6-4789-a012-3456789abcde
+             */
+            activityId: string;
+            /**
+             * @description Total ghost run time in ms (last point − first point).
+             * @example 1734000
+             */
+            elapsedMs: number;
+            /** @description The ghost track (GeoJSON LineString). */
+            track: components["schemas"]["GeoJsonLineStringDto"];
+            /**
+             * @description Elapsed-ms at each track vertex (vertex M − first M), for interpolation.
+             * @example [
+             *       0,
+             *       1200,
+             *       2450
+             *     ]
+             */
+            cumulativeMs: number[];
         };
         SnapPointRequestDto: {
             /**
@@ -1718,8 +1982,12 @@ export interface operations {
                 limit?: number;
                 /** @description Opaque cursor from the previous page’s `nextCursor`, or null/omitted for the first page. */
                 cursor?: string;
-                /** @description Time window for ranked efforts (default `all`). */
+                /** @description Fastest-board time window (default `all`); ignored by the legend board. */
                 period?: "all" | "month" | "week";
+                /** @description Which board to rank by (default `legend`). */
+                board?: "legend" | "fastest";
+                /** @description Whose efforts to rank: the invite group (`friends`) or everyone (`public`). */
+                scope?: "friends" | "public";
             };
             header?: never;
             path: {
@@ -1747,8 +2015,12 @@ export interface operations {
                 limit?: number;
                 /** @description Opaque cursor from the previous page’s `nextCursor`, or null/omitted for the first page. */
                 cursor?: string;
-                /** @description Time window for ranked efforts (default `all`). */
+                /** @description Fastest-board time window (default `all`); ignored by the legend board. */
                 period?: "all" | "month" | "week";
+                /** @description Which board to rank by (default `legend`). */
+                board?: "legend" | "fastest";
+                /** @description Whose efforts to rank: the invite group (`friends`) or everyone (`public`). */
+                scope?: "friends" | "public";
             };
             header?: never;
             path: {
@@ -1776,8 +2048,12 @@ export interface operations {
                 limit?: number;
                 /** @description Opaque cursor from the previous page’s `nextCursor`, or null/omitted for the first page. */
                 cursor?: string;
-                /** @description Time window for ranked efforts (default `all`). */
+                /** @description Fastest-board time window (default `all`); ignored by the legend board. */
                 period?: "all" | "month" | "week";
+                /** @description Which board to rank by (default `legend`). */
+                board?: "legend" | "fastest";
+                /** @description Whose efforts to rank: the invite group (`friends`) or everyone (`public`). */
+                scope?: "friends" | "public";
             };
             header?: never;
             path: {
@@ -1794,6 +2070,116 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LeaderboardResponseDto"];
+                };
+            };
+        };
+    };
+    RouteLeaderboardController_getCheckpointSplitLeaderboard: {
+        parameters: {
+            query?: {
+                /** @description Max ranked rows to return (default 20, max 100). */
+                limit?: number;
+                /** @description Opaque cursor from the previous page’s `nextCursor`, or null/omitted for the first page. */
+                cursor?: string;
+                /** @description Fastest-board time window (default `all`); ignored by the legend board. */
+                period?: "all" | "month" | "week";
+                /** @description Which board to rank by (default `legend`). */
+                board?: "legend" | "fastest";
+                /** @description Whose efforts to rank: the invite group (`friends`) or everyone (`public`). */
+                scope?: "friends" | "public";
+            };
+            header?: never;
+            path: {
+                /** @description Route id. */
+                id: string;
+                /** @description Checkpoint (gate) id. */
+                checkpointId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckpointSplitBoardResponseDto"];
+                };
+            };
+        };
+    };
+    MyEffortsController_getMyRouteEfforts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Route id. */
+                routeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyRouteEffortsResponseDto"];
+                };
+            };
+        };
+    };
+    MyEffortsController_getMyEffort: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Effort id. */
+                effortId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EffortAttemptResponseDto"];
+                };
+            };
+        };
+    };
+    GhostController_getGhost: {
+        parameters: {
+            query?: {
+                /** @description Which effort to replay (default `self_pb`). */
+                source?: "self_pb" | "self_last" | "leader" | "user" | "effort";
+                /** @description Target user id (required when source=user). */
+                userId?: string;
+                /** @description Target effort id (required when source=effort). */
+                effortId?: string;
+                /** @description Visibility scope for leader/user/effort ghosts (default `friends`). */
+                scope?: "friends" | "public";
+            };
+            header?: never;
+            path: {
+                /** @description Route id. */
+                routeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GhostResponseDto"];
                 };
             };
         };
