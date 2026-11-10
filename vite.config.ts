@@ -50,6 +50,10 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ["**/*.{js,css,html,svg,png,ico,woff2}"],
+        // Paths that aren't the app: without this the service worker answers every
+        // page load with index.html, so the Android download page and its APK
+        // (/android/, served by nginx beside the app) would never be reached.
+        navigateFallbackDenylist: [/^\/api\//, /^\/android(\/|$)/],
         // Never cache the Bearer-gated API, Firebase auth/RTDB, or Google APIs —
         // a stale response trips the 401 -> sign-out path and breaks live updates (CLAUDE.md §13).
         runtimeCaching: [
