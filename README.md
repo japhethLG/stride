@@ -2,7 +2,7 @@
 
 A Strava-style run/jog/activity tracker — **proof of concept**.
 
-This repository is the **frontend**: a React **PWA** (Vite + MapLibre GL JS) architected to transition to a **Capacitor** Android shell later (for background GPS). The API reuses the existing `fitnessBackend` repo (NestJS + Prisma + Postgres/PostGIS + Firebase Auth).
+This repository is the **frontend**: a React **PWA** (Vite + MapLibre GL JS) architected to transition to a **Capacitor** Android shell later (for background GPS). The API reuses the existing `stride-api` repo (NestJS + Prisma + Postgres/PostGIS + Firebase Auth).
 
 ## Core features (PoC scope) 
 
@@ -21,7 +21,7 @@ This repository is the **frontend**: a React **PWA** (Vite + MapLibre GL JS) arc
 | Frontend | React + Vite PWA → Capacitor later; MapLibre GL JS |
 | Maps tiles | OpenFreeMap (→ self-hosted Protomaps PMTiles) |
 | Routing | OpenRouteService API (→ self-hosted GraphHopper / Valhalla) |
-| Backend | NestJS + Prisma (existing `fitnessBackend`) |
+| Backend | NestJS + Prisma (existing `stride-api`) |
 | Database | PostgreSQL + **PostGIS** |
 | Auth | Firebase Auth |
 | Realtime | Firebase Realtime Database |

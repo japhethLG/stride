@@ -11,7 +11,7 @@
 > middleware/`proxy.ts`. All code runs in the browser; auth is **Bearer-token
 > only**.
 >
-> Backend conventions live in [`../fitnessBackend/CLAUDE.md`](../fitnessBackend/CLAUDE.md).
+> Backend conventions live in [`../stride-api/CLAUDE.md`](../stride-api/CLAUDE.md).
 > Product/spec docs live in [`docs/`](docs/)
 > ([implementation-plan.md](docs/implementation-plan.md),
 > [ui-spec.md](docs/ui-spec.md), [tech-stack-research.md](docs/tech-stack-research.md)).
